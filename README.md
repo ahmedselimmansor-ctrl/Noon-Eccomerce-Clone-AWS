@@ -427,7 +427,7 @@ flowchart LR
 | الحافة | Global External ALB · Cloud CDN · Cloud Armor · Cloud DNS · Certificate Manager |
 | المنصّة | Artifact Registry · Secret Manager · Cloud KMS · Cloud Storage |
 | الذكاء | Vertex AI Search for commerce |
-| المراقبة | Cloud Logging · Cloud Monitoring · Cloud Trace · OpenTelemetry · Prometheus |
+| المراقبة | Cloud Logging · Managed Service for Prometheus (مقاييس Micrometer + PodMonitoring + قواعد تنبيه) |
 
 > **صراحةً:** لا تملك Google Cloud خدمة OpenSearch مُدارة ولا خدمة بريد أصلية.
 > نشغّل OpenSearch كـ StatefulSet على GKE، ونستخدم SendGrid للبريد. التفاصيل
@@ -544,6 +544,7 @@ make deploy-gke
 | [06-deployment-gke.md](docs/06-deployment-gke.md) | النشر على GKE خطوة بخطوة |
 | [07-security.md](docs/07-security.md) | الأمان والامتثال |
 | [08-admin-dashboard.md](docs/08-admin-dashboard.md) | لوحة التحكم: الشاشات والصلاحيات وقواعد الخادم |
+| [09-production-readiness.md](docs/09-production-readiness.md) | **ما هو جاهز وما ليس كذلك** — وما يجب إغلاقه قبل أول عميل |
 
 ### قرارات المعمارية (ADRs)
 

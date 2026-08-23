@@ -67,6 +67,16 @@ smoke: ## اختبار دخان سريع على الـ API
 admin-test: ## اختبار لوحة التحكم (صلاحيات + CRUD)
 	./scripts/admin-test.sh
 
+.PHONY: load
+load: ## اختبار حمل بـ k6 (make load PROFILE=spike|soak)
+	@# عتبات الاختبار منسوخة من أهداف docs/04-scalability.md حرفيًا:
+	@# إخفاقها يعني أن الوثيقة تَعِد بما لا يتحقق.
+	docker run --rm --network host \
+	  -v "$$PWD/scripts:/scripts" \
+	  -e GATEWAY_URL=$${GATEWAY_URL:-http://localhost:8080} \
+	  -e PROFILE=$${PROFILE:-default} \
+	  grafana/k6:0.55.0 run /scripts/load-test.js
+
 .PHONY: integration
 integration: ## اختبارات تكامل على PostgreSQL حقيقى (تتطلب `make up`)
 	@# اختبارات *IT لا يشغّلها `mvn test` عمدًا: تحتاج قاعدة بيانات تعمل،

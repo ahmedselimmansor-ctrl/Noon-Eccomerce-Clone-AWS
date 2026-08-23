@@ -9,10 +9,17 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_INVENTORY:topchoice_inventory}
+    # POSTGRES_OPTIONS فارغ محليًا؛ خلف PgBouncer يُضبط على
+    # ?prepareThreshold=0 — وضع المعاملة يُعيد الاتصال إلى البركة بعد كل
+    # معاملة فلا تنجو الـ prepared statements المسمّاة، ويفشل الاستعلام
+    # التالي على الاتصال نفسه بـ «prepared statement S_1 does not exist»:
+    # خطأ متقطّع لا يظهر إلا تحت حمل يُعيد استخدام الاتصالات.
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_INVENTORY:topchoice_inventory}${POSTGRES_OPTIONS:}
     username: ${POSTGRES_USER:topchoice}
     password: ${POSTGRES_PASSWORD:topchoice_local_pw}
     hikari:
+      # مجمّع أصغر خلف PgBouncer: البركة الحقيقية عنده لا هنا، والمجمّع
+      # الكبير هنا يحجز اتصالات منطقية بلا فائدة.
       maximum-pool-size: ${DB_POOL_MAX:20}
       minimum-idle: 2
       connection-timeout: 3000

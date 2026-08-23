@@ -44,7 +44,7 @@ public class GlobalExceptionHandler {
      * مسار غير موجود.
      *
      * <p>بدون هذا المعالج تلتقط {@code handleUnexpected} استثناء Spring
-     * ‎NoResourceFoundException‎ فتردّ 500 على كل عنوان خاطئ، وتكتب stack
+     * NoResourceFoundException فتردّ 500 على كل عنوان خاطئ، وتكتب stack
      * trace كامل بمستوى ERROR. النتيجة ضجيج يخفي الأعطال الحقيقية، ودلالة
      * خاطئة تجعل الفاحص يظن أن الخدمة معطوبة لا أن المسار غير موجود.
      */

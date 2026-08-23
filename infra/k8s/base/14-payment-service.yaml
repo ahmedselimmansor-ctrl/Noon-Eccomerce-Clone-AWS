@@ -24,6 +24,9 @@ spec:
       labels:
         app.kubernetes.io/name: payment-service
         app.kubernetes.io/part-of: topchoice
+        # يُنتقى به PodMonitoring: مسار المقاييس يختلف باللغة،
+        # والوسم يجعل خدمة جديدة تُجمَع تلقائيًا بلا تعديل.
+        app.kubernetes.io/runtime: spring-boot
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8084"

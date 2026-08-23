@@ -26,6 +26,8 @@ resources:
   - 19-notification-service.yaml
   - 20-web.yaml
   - 30-opensearch.yaml
+  - 40-pgbouncer.yaml
+  - 45-monitoring.yaml
   - 50-ingress.yaml
   - 60-networkpolicy.yaml
 

@@ -52,7 +52,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./init/postgres-init.sh:/docker-entrypoint-initdb.d/10-create-databases.sh:ro
     healthcheck:
-      # ‎-d postgres‎ صراحةً: بدونه يفترض pg_isready قاعدة باسم المستخدم،
+      # -d postgres صراحةً: بدونه يفترض pg_isready قاعدة باسم المستخدم،
       # وهي غير موجودة هنا — فيسجّل FATAL كل خمس ثوانٍ ويُغرق سجل قاعدة
       # البيانات بضجيج يخفي الأعطال الحقيقية.
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-topchoice} -d postgres"]

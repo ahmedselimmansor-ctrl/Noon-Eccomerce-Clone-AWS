@@ -1,0 +1,164 @@
+# ============================================================================
+#  جمع المقاييس — Managed Service for Prometheus
+#
+#  الفجوة التي يسدّها هذا الملف: الخدمات تُصدِّر مقاييس Prometheus على
+#  /actuator/prometheus، والعنقود مفعَّل عليه managed_prometheus في Terraform.
+#  لكن التفعيل وحده لا يجمع شيئًا — Managed Prometheus لا يكتشف الأهداف
+#  تلقائيًا، بل يقرأ موارد PodMonitoring. بدونها تُحسب المقاييس في كل Pod
+#  ولا يقرؤها أحد أبدًا.
+#
+#  وهذا صنف الأعطال الأسوأ في المراقبة: لا شيء يفشل، ولا تحذير يظهر — تكتشفه
+#  حين تفتح لوحة أثناء حادثة فتجدها فارغة.
+#
+#  PodMonitoring لا ServiceMonitoring: نجمع من الـ Pods مباشرة لا عبر Service،
+#  وإلا وزّع الـ Service الطلبات على نسخة عشوائية في كل دورة جمع فتحصل على
+#  عيّنات متقطّعة من كل نسخة بدل سلسلة متصلة لكل واحدة.
+# ============================================================================
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: java-services
+  namespace: topchoice
+  labels:
+    app.kubernetes.io/component: monitoring
+spec:
+  selector:
+    matchExpressions:
+      # خدمات Spring Boot الخمس — تُميَّز بوسم الوقت لا بتعداد الأسماء،
+      # فخدمة Java جديدة تُجمَع تلقائيًا دون تعديل هنا.
+      - key: app.kubernetes.io/runtime
+        operator: In
+        values: [spring-boot]
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      # 30 ثانية: أقصر منها يضاعف التكلفة بلا فائدة تشخيصية، وأطول يُفوّت
+      # ارتفاعًا قصيرًا في زمن الاستجابة وهو أهم ما نراقبه.
+      interval: 30s
+      timeout: 10s
+  targetLabels:
+    metadata: [pod, container, node]
+---
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: node-services
+  namespace: topchoice
+  labels:
+    app.kubernetes.io/component: monitoring
+spec:
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/runtime
+        operator: In
+        values: [node]
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      timeout: 10s
+  targetLabels:
+    metadata: [pod, container, node]
+---
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: python-services
+  namespace: topchoice
+  labels:
+    app.kubernetes.io/component: monitoring
+spec:
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/runtime
+        operator: In
+        values: [python]
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      timeout: 10s
+  targetLabels:
+    metadata: [pod, container, node]
+---
+# ----------------------------------------------------------------------------
+#  قواعد التنبيه.
+#
+#  كل قاعدة هنا تقابل عطلًا رأيناه أو نعرف أنه ممكن، لا مقياسًا متاحًا. قاعدة
+#  تنبيه لا تقابل إجراءً واضحًا تُدرَّب الفرق على تجاهلها، ثم تُتجاهَل معها
+#  القواعد المهمة.
+# ----------------------------------------------------------------------------
+apiVersion: monitoring.googleapis.com/v1
+kind: Rules
+metadata:
+  name: topchoice-alerts
+  namespace: topchoice
+spec:
+  groups:
+    - name: saga
+      interval: 60s
+      rules:
+        # الـ outbox المتراكم يعني أن الأحداث تُكتب ولا تُنشر: الطلبات تُقبل
+        # ولا تكتمل، والعميل ينتظر بلا إشعار.
+        - alert: OutboxBacklogGrowing
+          expr: topchoice_outbox_pending > 500
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "تراكم في outbox order-service ({{ $value }} حدثًا)"
+            runbook: "docs/06-deployment-gke.md#outbox"
+
+        # حدث استنفد محاولاته يحتاج تدخّلًا بشريًا — لا يُحلّ بالانتظار.
+        - alert: PoisonedOutboxEvents
+          expr: topchoice_outbox_poisoned > 0
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "أحداث outbox مسمومة ({{ $value }})"
+
+    - name: inventory
+      interval: 60s
+      rules:
+        # ارتفاع الرفض يعني إمّا نفاد فعلي أو عطلًا في تدفق المخزون.
+        # الفرق يظهر بمقارنة المعدّل بالمبيعات — والتنبيه يفتح التحقيق.
+        - alert: HighReservationRejectionRate
+          expr: |
+            rate(topchoice_inventory_reservations{result="rejected"}[5m])
+              / rate(topchoice_inventory_reservations[5m]) > 0.2
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "خُمس محاولات الحجز تُرفض"
+
+    - name: platform
+      interval: 60s
+      rules:
+        - alert: HighErrorRate
+          expr: |
+            sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+              / sum(rate(http_server_requests_seconds_count[5m])) > 0.05
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "أكثر من 5% من الطلبات تفشل"
+
+        # SLO المعلن في docs/04: p95 لصفحة المنتج تحت 200ms
+        - alert: ProductPageLatencySLOBreach
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_server_requests_seconds_bucket{uri=~"/api/v1/products.*"}[5m]))
+            ) > 0.2
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "p95 لصفحة المنتج تجاوز 200ms"
+
+        # مجمّع الاتصالات المشبع يسبق «too many connections» بدقائق —
+        # وهو الإنذار الذي يمنح وقتًا للتصرّف.
+        - alert: ConnectionPoolSaturated
+          expr: hikaricp_connections_active / hikaricp_connections_max > 0.9
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "مجمّع اتصالات {{ $labels.pool }} شبه ممتلئ"
+            runbook: "infra/k8s/base/40-pgbouncer.yaml"

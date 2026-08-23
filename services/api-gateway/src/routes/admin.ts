@@ -38,6 +38,24 @@ const ADMIN_ROUTES: AdminRoute[] = [
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
   const guard = [app.requireAuth, app.requireRole('ADMIN')];
 
+  /*
+   * حدّ معدّل خاص بالمسارات الإدارية.
+   *
+   * الدور ليس منع المهاجم — الحاجزان قبله (توكن موقّع + دور ADMIN) يفعلان
+   * ذلك. الدور منع الضرر واسع النطاق من حساب مشرف واحد: سكربت خاطئ أو توكن
+   * مسروق يستطيع أرشفة الكتالوج كاملًا في حلقة واحدة خلال ثوانٍ، وهو ما
+   * يبدو للنظام نشاطًا مشروعًا تمامًا.
+   *
+   * 120 في الدقيقة تكفي لأنشط جلسة إدارة بشرية بفارق مريح، وتجعل مسح
+   * الكتالوج يستغرق ساعات لا ثوانيَ — وهي المهلة التي تكشف الحادثة.
+   */
+  const adminRateLimit = {
+    max: 120,
+    timeWindow: 60_000,
+    keyGenerator: (req: FastifyRequest) => `admin:${req.user?.id ?? req.ip}`,
+  };
+  const opts = { preHandler: guard, config: { rateLimit: adminRateLimit } };
+
   for (const route of ADMIN_ROUTES) {
     const handler = function (this: FastifyInstance, req: FastifyRequest, reply: FastifyReply) {
       return reply.from(`${route.target}${route.rewrite(req.url)}`, {
@@ -67,15 +85,15 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       });
     };
 
-    app.all(route.prefix, { preHandler: guard }, handler);
-    app.all(`${route.prefix}/*`, { preHandler: guard }, handler);
+    app.all(route.prefix, opts, handler);
+    app.all(`${route.prefix}/*`, opts, handler);
   }
 
   /**
    * لوحة المؤشرات: تجميع إحصاءات ثلاث خدمات في نداء واحد.
    * فشل أي منها لا يُفرّغ اللوحة — نعرض ما توفّر.
    */
-  app.get('/api/v1/admin/dashboard', { preHandler: guard }, async (req) => {
+  app.get('/api/v1/admin/dashboard', opts, async (req) => {
     const headers = {
       'x-request-id': req.id,
       'x-internal-caller': 'api-gateway-admin',

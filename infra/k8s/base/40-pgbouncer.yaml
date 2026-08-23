@@ -1,0 +1,158 @@
+# ============================================================================
+#  PgBouncer — مُجمِّع اتصالات أمام Cloud SQL
+#
+#  المشكلة التي يحلّها، بالأرقام: كل خدمة تحمل مجمّع HikariCP خاصًا بها،
+#  والمجمّع يخصّ الـ Pod لا الخدمة. بحدود HPA الحالية:
+#
+#      order      25 اتصالًا × 30 نسخة =  750
+#      inventory  20 × 20             =  400
+#      identity   15 × 20             =  300
+#      payment    15 × 20             =  300
+#                                       ─────
+#                                       1750 اتصالًا محتملًا
+#
+#  وسقف نسخة Cloud SQL 500. أي أن ذروة حقيقية — وهي بالضبط اللحظة التي
+#  يتوسّع فيها HPA — كانت ستنتهي بـ «FATAL: sorry, too many clients already»
+#  على كل خدمة، بينما القاعدة نفسها سليمة تمامًا.
+#
+#  لماذا لا نرفع max_connections بدلًا من ذلك: كل اتصال في PostgreSQL عملية
+#  نظام مستقلة لها مكدّسها وذاكرتها المؤقتة. 1750 عملية تلتهم ذاكرة النسخة
+#  قبل أن تخدم استعلامًا واحدًا، وتُغرق مجدول النظام. الحلّ المعتاد في
+#  PostgreSQL هو التجميع لا التوسيع.
+#
+#  وضع المعاملة لا الجلسة: الاتصال يعود إلى البركة عند نهاية كل معاملة لا
+#  عند إغلاق العميل، فتكفي عشرات الاتصالات الحقيقية لآلاف الاتصالات
+#  المنطقية. الثمن أن ميزات مرتبطة بالجلسة (prepared statements المسمّاة،
+#  LISTEN/NOTIFY، المتغيّرات المؤقتة) لا تعمل — ولهذا نعطّل
+#  cachePrepStmts في الخدمات.
+# ============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pgbouncer-config
+  namespace: topchoice
+data:
+  pgbouncer.ini: |
+    [databases]
+    ;  * يعني «مرّر اسم القاعدة كما جاء» — فقاعدة واحدة لكل خدمة بلا تعداد
+    * = host=CLOUD_SQL_PRIVATE_IP port=5432
+
+    [pgbouncer]
+    listen_addr = 0.0.0.0
+    listen_port = 6432
+    auth_type = scram-sha-256
+    auth_file = /etc/pgbouncer/userlist.txt
+
+    pool_mode = transaction
+
+    ;  الاتصالات الحقيقية إلى القاعدة. المجموع عبر نسخ PgBouncer يجب أن
+    ;  يبقى تحت max_connections: 3 نسخ × 100 = 300 < 500، ويبقى هامش
+    ;  للاتصالات الإدارية والترحيلات.
+    default_pool_size = 100
+    max_client_conn = 2000
+    reserve_pool_size = 20
+    reserve_pool_timeout = 3
+
+    ;  اتصال عالق لا يُعاد إلى البركة أبدًا يستنزفها ببطء. المهلة تقتله.
+    server_idle_timeout = 300
+    query_wait_timeout = 20
+
+    ignore_startup_parameters = extra_float_digits,options
+
+    log_connections = 0
+    log_disconnections = 0
+    stats_period = 60
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgbouncer
+  namespace: topchoice
+  labels:
+    app.kubernetes.io/name: pgbouncer
+    app.kubernetes.io/component: database-proxy
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pgbouncer
+    spec:
+      serviceAccountName: topchoice-default
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1100
+        fsGroup: 1100
+        seccompProfile:
+          type: RuntimeDefault
+      # ثلاث نسخ على ثلاث عقد: PgBouncer نقطة اختناق لكل كتابة في النظام،
+      # وسقوط عقدة يجب ألّا يقطع ثلث الاتصالات دفعة واحدة.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: pgbouncer
+      containers:
+        - name: pgbouncer
+          image: bitnami/pgbouncer:1.23.1
+          ports:
+            - name: pgbouncer
+              containerPort: 6432
+          env:
+            - name: POSTGRESQL_HOST
+              valueFrom:
+                configMapKeyRef: { name: topchoice-config, key: POSTGRES_HOST }
+            - name: PGBOUNCER_AUTH_TYPE
+              value: scram-sha-256
+            - name: PGBOUNCER_POOL_MODE
+              value: transaction
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          livenessProbe:
+            tcpSocket: { port: 6432 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            tcpSocket: { port: 6432 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgbouncer
+  namespace: topchoice
+spec:
+  selector:
+    app.kubernetes.io/name: pgbouncer
+  ports:
+    - name: pgbouncer
+      port: 6432
+      targetPort: 6432
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pgbouncer
+  namespace: topchoice
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer

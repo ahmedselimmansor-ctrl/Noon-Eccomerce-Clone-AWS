@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 
 import { config, corsOrigins, services } from './config.js';
 import { authPlugin } from './plugins/auth.js';
+import { adminAuditPlugin } from './plugins/admin-audit.js';
 import { cachePlugin } from './plugins/cache.js';
 import { proxyRoutes } from './routes/proxy.js';
 import { bffRoutes } from './routes/bff.js';
@@ -61,6 +62,9 @@ await app.register(replyFrom, {
 
 await app.register(cachePlugin);
 await app.register(authPlugin);
+
+// بعد authPlugin: يحتاج req.user لتسجيل هوية المنفِّذ
+await app.register(adminAuditPlugin);
 
 /**
  * تحديد المعدّل موزّع عبر Redis — لا في ذاكرة كل pod.
